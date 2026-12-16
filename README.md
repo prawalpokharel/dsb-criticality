@@ -24,7 +24,7 @@ cd dsb-criticality
 pip install -e .
 ```
 
-Python 3.9 or newer. The tool needs NetworkX and NumPy. `tools/derive_maps.py`
+Python 3.9 or newer. The tool needs NetworkX, NumPy and SciPy. `tools/derive_maps.py`
 also needs PyYAML.
 
 ## Use
@@ -155,6 +155,10 @@ single `blast_share` in the set did as well (+0.81).
 pip install -e '.[test]'
 pytest
 ```
+
+## Contributing
+
+Contributions are welcome: bug reports, results from your own system, and pull requests. See [CONTRIBUTING.md](CONTRIBUTING.md) and the issues labelled [`good first issue`](https://github.com/prawalpokharel/dsb-criticality/labels/good%20first%20issue). I review pull requests within a few days.
 
 ## Licence
 

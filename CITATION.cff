@@ -1,0 +1,10 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it as below."
+title: "dsb-criticality: rank DeathStarBench services by dependency criticality from Jaeger traces"
+type: software
+authors:
+  - family-names: Pokharel
+    given-names: Prawal
+    orcid: https://orcid.org/0009-0009-6997-6160
+repository-code: https://github.com/prawalpokharel/dsb-criticality
+license: MIT
