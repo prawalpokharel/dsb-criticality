@@ -226,3 +226,80 @@ def test_bundled_maps_load():
     for app in ("socialNetwork", "hotelReservation", "mediaMicroservices"):
         m = load_map(app)
         assert m["gateway"] and m["stores"]
+
+
+def _jaeger_to_otlp(jaeger_traces):
+    """Convert synthetic Jaeger traces to OTLP ExportTraceServiceRequest JSON."""
+    by_service = {}
+    kind_map = {"server": 2, "client": 3}
+    for tr in jaeger_traces:
+        tid = tr["traceID"]
+        procs = tr["processes"]
+        for idx, s in enumerate(tr["spans"]):
+            svc = procs[s["processID"]]["serviceName"]
+            parent = next(
+                (r["spanID"] for r in s.get("references", []) if r.get("refType", "CHILD_OF") == "CHILD_OF"),
+                "",
+            )
+            tag_kind = next((t["value"] for t in s.get("tags", []) if t.get("key") == "span.kind"), None)
+            otlp_span = {
+                "traceId": tid,
+                "spanId": s["spanID"],
+                "parentSpanId": parent,
+                "name": s["operationName"],
+                "startTimeUnixNano": str(s["startTime"] * 1000),
+                "endTimeUnixNano": str((s["startTime"] + s["duration"]) * 1000),
+            }
+            if tag_kind == "client":
+                # Mix integer (3) and string ("SPAN_KIND_CLIENT") encodings across traces.
+                otlp_span["kind"] = "SPAN_KIND_CLIENT" if idx % 2 else 3
+            elif tag_kind in kind_map:
+                otlp_span["kind"] = kind_map[tag_kind]
+            by_service.setdefault(svc, []).append(otlp_span)
+    return {
+        "resourceSpans": [
+            {
+                "resource": {"attributes": [{"key": "service.name", "value": {"stringValue": svc}}]},
+                "scopeSpans": [{"scope": {"name": "test"}, "spans": spans}],
+            }
+            for svc, spans in by_service.items()
+        ]
+    }
+
+
+def test_otlp_json_matches_jaeger_ranking(jaeger_file, tmp_path):
+    from dsb_criticality.traces import load_otlp
+
+    with gzip.open(jaeger_file, "rt") as f:
+        jaeger_doc = json.load(f)
+    otlp_path = tmp_path / "traces.otlp.json"
+    otlp_path.write_text(json.dumps(_jaeger_to_otlp(jaeger_doc["data"])))
+
+    ts_jaeger = load(jaeger_file, DEPLOYMENT["aliases"])
+    ts_otlp = load(otlp_path, DEPLOYMENT["aliases"])
+    ts_otlp_direct = load_otlp(otlp_path, DEPLOYMENT["aliases"])
+
+    assert ts_otlp.n_traces == ts_jaeger.n_traces == 40
+    assert ts_otlp.trace_services == ts_jaeger.trace_services
+    assert ts_otlp.trace_roots == ts_jaeger.trace_roots
+    assert ts_otlp.trace_start == ts_jaeger.trace_start
+    assert set(ts_otlp.calls) == set(ts_jaeger.calls) == set(ts_otlp_direct.calls)
+
+    g_j, cover_j = build(ts_jaeger, DEPLOYMENT)
+    g_o, cover_o = build(ts_otlp, DEPLOYMENT)
+    rows_j = rank(ts_jaeger, g_j, cover_j)
+    rows_o = rank(ts_otlp, g_o, cover_o)
+    assert [r["component"] for r in rows_o] == [r["component"] for r in rows_j]
+    for r_o, r_j in zip(rows_o, rows_j):
+        assert r_o["blast_share"] == pytest.approx(r_j["blast_share"])
+        assert r_o["centrality"] == pytest.approx(r_j["centrality"])
+        assert r_o["entropy"] == pytest.approx(r_j["entropy"])
+        assert r_o["cei"] == pytest.approx(r_j["cei"])
+
+    mp = tmp_path / "map.json"
+    mp.write_text(json.dumps(DEPLOYMENT))
+    out_j = tmp_path / "rank_jaeger.csv"
+    out_o = tmp_path / "rank_otlp.csv"
+    cli_main(["rank", str(jaeger_file), "--deployment", str(mp), "--format", "csv", "--out", str(out_j)])
+    cli_main(["rank", str(otlp_path), "--deployment", str(mp), "--format", "csv", "--out", str(out_o)])
+    assert out_o.read_text() == out_j.read_text()
